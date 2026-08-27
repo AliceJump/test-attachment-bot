@@ -30,7 +30,7 @@ jobs:
             const serviceUrl = process.env.DOWNLOAD_SERVICE_URL;
 
             // Regex patterns for GitHub user-attachments
-            const attachmentRegex = /https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+/g;
+            const attachmentRegex = /https:\/\/github\.com\/user-attachments\/(?:assets\/[a-f0-9-]+|files\/\d+\/[^\s\)\"\<\]]+)/g;
 
             // ---- Get issue body ----
             const issueResp = await github.rest.issues.get({ owner, repo, issue_number });
