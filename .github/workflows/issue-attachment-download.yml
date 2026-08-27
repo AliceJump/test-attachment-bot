@@ -1,0 +1,93 @@
+name: Issue Attachment Download Bot
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+env:
+  MIN_ATTACHMENTS: 3
+  DOWNLOAD_SERVICE_URL: ${{ secrets.DOWNLOAD_SERVICE_URL }}
+  BOT_MARKER: "<!-- attachment-download-bot -->"
+
+jobs:
+  scan-attachments:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scan issue for attachments
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const marker = process.env.BOT_MARKER;
+            const minAttachments = parseInt(process.env.MIN_ATTACHMENTS);
+            const serviceUrl = process.env.DOWNLOAD_SERVICE_URL;
+
+            // Regex patterns for GitHub user-attachments
+            const attachmentRegex = /https:\/\/github\.com\/user-attachments\/assets\/[a-f0-9-]+/g;
+
+            // ---- Get issue body ----
+            const issueResp = await github.rest.issues.get({ owner, repo, issue_number });
+            const issueBody = issueResp.data.body || "";
+
+            // ---- Get comments ----
+            const commentsResp = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const comments = commentsResp.data;
+
+            // ---- Scan issue body ----
+            const bodyAttachments = [...new Set(issueBody.match(attachmentRegex) || [])];
+            console.log(`Issue #${issue_number} body attachments: ${bodyAttachments.length}`);
+
+            if (bodyAttachments.length >= minAttachments) {
+              const existingBodyMarker = issueBody.includes(marker);
+              const downloadUrl = `${serviceUrl}/?repo=${owner}/${repo}&issue=${issue_number}&scope=body&popup=1`;
+              const buttonBlock = `\n\n${marker}\n\n## 📦 附件下载\n\n[⬇ 下载正文全部附件](${downloadUrl})\n`;
+
+              if (existingBodyMarker) {
+                // Replace existing marker block
+                const regex = new RegExp(`\\n?${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?下载正文全部附件[\\s\\S]*?\\)\\n?`);
+                const newBody = issueBody.replace(regex, buttonBlock.trim());
+                if (newBody !== issueBody) {
+                  await github.rest.issues.update({ owner, repo, issue_number, body: newBody });
+                  console.log(`Updated issue body download button`);
+                }
+              } else {
+                const newBody = issueBody + buttonBlock;
+                await github.rest.issues.update({ owner, repo, issue_number, body: newBody });
+                console.log(`Added body download button to issue`);
+              }
+            }
+
+            // ---- Scan comments ----
+            for (const comment of comments) {
+              const commentBody = comment.body || "";
+              const commentAttachments = [...new Set(commentBody.match(attachmentRegex) || [])];
+              console.log(`Comment #${comment.id} by ${comment.user.login} attachments: ${commentAttachments.length}`);
+
+              if (commentAttachments.length >= minAttachments) {
+                const existingCommentMarker = commentBody.includes(marker);
+                const downloadUrl = `${serviceUrl}/?repo=${owner}/${repo}&issue=${issue_number}&scope=comment&comment_id=${comment.id}&popup=1`;
+                const buttonBlock = `\n\n${marker}\n\n## 📦 附件下载\n\n[⬇ 下载此评论全部附件](${downloadUrl})\n`;
+
+                if (existingCommentMarker) {
+                  const regex = new RegExp(`\\n?${marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?下载此评论全部附件[\\s\\S]*?\\)\\n?`);
+                  const newBody = commentBody.replace(regex, buttonBlock.trim());
+                  if (newBody !== commentBody) {
+                    await github.rest.issues.updateComment({ owner, repo, comment_id: comment.id, body: newBody });
+                    console.log(`Updated comment #${comment.id} download button`);
+                  }
+                } else {
+                  const newBody = commentBody + buttonBlock;
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: comment.id, body: newBody });
+                  console.log(`Added download button to comment #${comment.id}`);
+                }
+              }
+            }
+
+            console.log(`Done scanning issue #${issue_number}`);
